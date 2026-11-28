@@ -1,7 +1,7 @@
 # Runlikehell.io
 Lommespiller – enkel musikkspiller: shuffle fra en mappe på telefonen, styres med headset og låseskjerm, bruker ingen datatrafikk.
 
-**Versjon:** 1.9.7 · Side: https://kilemann.github.io/Runlikehell.io/
+**Versjon:** 1.10.0 · Side: https://kilemann.github.io/Runlikehell.io/
 
 ## Oppbygging
 - `index.html` – forside med installasjonsinstruksjoner (nedlasting som fil er alternativ)
@@ -9,6 +9,7 @@ Lommespiller – enkel musikkspiller: shuffle fra en mappe på telefonen, styres
 - `app/index.html` – selve spilleren. Lastes ned som `Lommespiller.html` og virker som enkeltfil, eller brukes som installerbar app (PWA) med `sw.js` og `manifest.webmanifest`
 
 ## Versjoner
+- **1.10.0** – Loggen viste at Android stoppet lyden ved sangstart (0 s) eller rundt 10 s ut i sangen med låst skjerm, ofte fulgt av «Lyden venter på data», og at nye forsøk på samme fil stoppet igjen mens Neste virket. Trolig leverer telefonen ikke resten av fila i tide. Nå leses sangen som spiller og den neste inn i minnet mens appen er våken (maks 3 sanger, filer over 60 MB spilles rett fra fila). Ingenting lagres. Treg eller mislykket lesing logges.
 - **1.9.7** – Etter kodegjennomgang. Stemmen: er et klipp ikke klargjort, droppes stemmen og kommandoen utføres, i stedet for å bruke det ekstra lydelementet som tok over headset-kontrollene i 1.9.0. Loggen: «Appen ble lukket av telefonen mens musikken spilte» vises bare når musikken faktisk spilte, ikke etter vanlig lukking. Levetegnet lagres bare mens musikken spiller. Levetegn og vakthund deler én klokke.
 - **1.9.6** – Installasjon ble bare en snarvei: forsiden (som samlesida lenker til) har ikke manifest, så «Legg til på startskjermen» derfra gir alltid snarvei. Instruksjonene sier nå: installer fra spilleren med «Installer app», ikke snarvei. Størrelse oppdatert til ca. 80 kB.
 - **1.9.5** – «📋 Kopier logg»-knapp i hendelsesloggen: kopierer hele loggen som tekst (eldste først, med dato og appversjon) til utklippstavla, så den kan limes rett inn i en melding. Nye logglinjer får dato.

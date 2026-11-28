@@ -361,3 +361,83 @@ test('Appen virker også i nettlesere uten Media Session', async () => {
   l.env.el('play').click(); await run(l.env);
   assert.equal(l.audio.paused, false);
 });
+
+/* ---------- 1.10.0: sang i minnet ---------- */
+function minneFil(rel, opts = {}) {
+  const f = file(rel);
+  f.size = opts.size || 1000;
+  f.lest = 0;
+  f.arrayBuffer = () => { f.lest++; if (opts.feil) return Promise.reject(Object.assign(new Error('x'), { name: 'NotReadableError' })); if (opts.henger) return new Promise(() => {}); return Promise.resolve(new ArrayBuffer(8)); };
+  return f;
+}
+function nyMinne(filer) {
+  const l = load({ storage: { shuffle: 'false' }, navigator: { onLine: true }, extra: { File } });
+  pickFolder(l.env, filer);
+  return l;
+}
+const fraMinnet = l => l.audio.src && l.env.blobs.get(l.audio.src) instanceof File;
+
+test('Sangen leses inn i minnet og spilles derfra, og neste sang leses inn på forhånd', async () => {
+  const filer = ['M/a.mp3', 'M/b.mp3', 'M/c.mp3'].map(f => minneFil(f));
+  const l = nyMinne(filer);
+  l.env.el('play').click(); await run(l.env, 100);
+  assert.equal(l.audio.fileName, 'a.mp3');
+  assert.equal(fraMinnet(l), true);
+  assert.equal(l.audio.paused, false);
+  assert.equal(filer[1].lest, 1, 'neste sang lest inn mens den første spiller');
+  l.env.el('next').click(); await run(l.env, 100);
+  assert.equal(l.audio.fileName, 'b.mp3');
+  assert.equal(filer[1].lest, 1, 'ikke lest på nytt');
+});
+
+test('Fila kan ikke leses inn i minnet: spilles rett fra fila, og det logges', async () => {
+  const l = nyMinne([minneFil('M/a.mp3', { feil: true }), minneFil('M/b.mp3')]);
+  l.env.el('play').click(); await run(l.env, 100);
+  assert.equal(l.audio.fileName, 'a.mp3');
+  assert.equal(fraMinnet(l), false);
+  assert.equal(l.audio.paused, false);
+  assert.ok(l.api.logg.some(e => /^Klarte ikke å lese «a» inn i minnet \(NotReadableError\)/.test(e.msg)));
+});
+
+test('Lesing som henger gir opp etter 8 s og spiller rett fra fila', async () => {
+  const l = nyMinne([minneFil('M/a.mp3', { henger: true }), minneFil('M/b.mp3')]);
+  l.env.el('play').click(); await run(l.env, 8100);
+  assert.equal(l.audio.fileName, 'a.mp3');
+  assert.equal(l.audio.paused, false);
+  assert.ok(l.api.logg.some(e => e.msg.includes('(Tidsavbrudd)')));
+});
+
+test('Store filer (over 60 MB) leses ikke inn i minnet', async () => {
+  const stor = minneFil('M/lang.mp3', { size: 70 * 1024 * 1024 });
+  const l = nyMinne([stor]);
+  l.env.el('play').click(); await run(l.env, 100);
+  assert.equal(stor.lest, 0);
+  assert.equal(l.audio.fileName, 'lang.mp3');
+});
+
+test('Pause mens sangen leses inn: starter ikke av seg selv', async () => {
+  const filer = ['M/a.mp3', 'M/b.mp3'].map(f => minneFil(f));
+  let slipp; filer[1].arrayBuffer = () => new Promise(r => { slipp = () => r(new ArrayBuffer(8)); });
+  const l = nyMinne(filer);
+  l.env.el('play').click(); await run(l.env, 100);
+  l.env.el('next').click(); await run(l.env);
+  l.env.el('play').click();                       // pause før b er lest inn
+  slipp(); await run(l.env, 100);
+  assert.equal(l.audio.paused, true);
+});
+
+test('Maks 3 sanger i minnet, eldre frigjøres', async () => {
+  const filer = ['M/a.mp3', 'M/b.mp3', 'M/c.mp3', 'M/d.mp3', 'M/e.mp3'].map(f => minneFil(f));
+  const l = nyMinne(filer);
+  l.env.el('play').click(); await run(l.env, 100);
+  for (let i = 0; i < 3; i++) { l.env.el('next').click(); await run(l.env, 100); }
+  assert.ok(l.api.mem.size <= 3, `har ${l.api.mem.size}`);
+  assert.ok(l.env.revoked.length >= 1);
+});
+
+test('Ny mappe tømmer minnet', async () => {
+  const l = nyMinne(['M/a.mp3', 'M/b.mp3'].map(f => minneFil(f)));
+  l.env.el('play').click(); await run(l.env, 100);
+  pickFolder(l.env, ['N/x.mp3']);
+  assert.equal(l.api.mem.size, 0);
+});

@@ -151,7 +151,7 @@
   <button class="btn full toggle" id="autoResume" aria-pressed="true">↻ Fortsett automatisk: på</button>
 
   <div class="status" id="status"></div>
-  <p class="note" style="text-align:center;margin:0">Sangene spilles rett fra telefonen. Ingenting kopieres eller lastes opp.</p>
+  <p class="note" style="text-align:center;margin:0">Sangene spilles fra telefonen. Ingenting lagres eller lastes opp.</p>
 
   <details class="card" id="voiceBox">
     <summary>Stemme</summary>
@@ -192,10 +192,11 @@
     <h3>Fortsett automatisk</h3>
     <p>Stopper Android musikken (Bluetooth-brudd, annen app eller varsel), fortsetter den av seg selv etter 1,5 sekunder. Stopper den igjen og igjen, prøver appen videre med økende pauser (opptil 20 s). Maks 3 slike runder på 5 minutter. Kan slås av. <b>Hendelseslogg</b> viser hva som stoppet eller byttet musikken.</p>
     <h3>Personvern og nett</h3>
-    <p>Sangene spilles rett fra telefonen. Ingenting kopieres eller lastes opp, og appen bruker ingen datatrafikk etter at den er installert. Mappa må velges på nytt hver gang appen åpnes.</p>
+    <p>Sangene spilles fra mappa på telefonen. Sangen som spiller og den neste leses inn i minnet, så musikken ikke stopper hvis telefonen er treg med å lese fila med låst skjerm. Ingenting lagres eller lastes opp, og appen bruker ingen datatrafikk etter at den er installert. Mappa må velges på nytt hver gang appen åpnes.</p>
     <p>Stopper musikken av seg selv? Slå av batterioptimalisering for Chrome i Android-innstillingene.</p>
     <h3>Versjoner</h3>
     <div class="ai-vlog">
+        <b>v1.10.0</b><span>Sangen som spiller og den neste leses inn i minnet, så musikken ikke stopper når telefonen er treg med å lese fila med låst skjerm.</span>
         <b>v1.9.7</b><span>Etter kodegjennomgang: stemmen kan ikke lenger ta over headset-kontrollene, og loggen gir ikke falsk alarm ved vanlig oppstart.</span>
         <b>v1.9.6</b><span>Tydeligere installasjonsråd: velg «Installer app», ikke snarvei.</span>
         <b>v1.9.5</b><span>«Kopier logg»-knapp: kopierer hele loggen med dato, eldste først, klar til å limes inn.</span>
@@ -227,7 +228,7 @@
 
 <script>
 "use strict";
-const VERSION = "1.9.7";
+const VERSION = "1.10.0";
 const ICON = document.querySelector('link[rel="icon"]').href;   // innebygd ikon, virker også i nedlastet fil
 const IS_WEB = /^https?:$/.test(location.protocol);
 const AUDIO_EXT = /\.(mp3|m4a|aac|ogg|oga|opus|flac|wav|webm|mp4|3gp)$/i;
@@ -288,6 +289,7 @@ let curUrl = null;
 let errorsInRow = 0;
 let loadToken = 0;
 let androidPauseSeen = false; // en Android-pause er alt håndtert av pause-hendelsen
+let pauseSeq = 0;           // øker ved hver bevisst pause
 let userPaused = false;       // du eller headsettet har pauset bevisst (1.9.4)
 let pauseReasonAt = 0;
 let pauseReason = null;      // hvem som ba om neste pause-hendelse. Ingen = Android stoppet lyden
@@ -343,10 +345,19 @@ async function loadAt(newPos, autoplay) {
   const token = ++loadToken;
   renderNow(t);
   log("Ny sang: " + niceName(t.name));
+  const ti = order[pos];
+  let memUrl = readTrack(ti);
+  if (memUrl && typeof memUrl.then === "function") {          // ikke lest inn ennå: vent (sangen som spiller, fortsetter så lenge)
+    const seq = pauseSeq;
+    memUrl = await memUrl;
+    if (token !== loadToken) return;
+    if (pauseSeq !== seq) autoplay = false;                     // du trykket pause mens den ble lest
+  }
   if (!audio.paused) { pauseReason = "bytte"; pauseReasonAt = Date.now(); }
-  if (curUrl) URL.revokeObjectURL(curUrl);
-  curUrl = URL.createObjectURL(t.file);      // peker rett på filen på telefonen, ingen kopi
-  audio.src = curUrl;
+  if (curUrl) { URL.revokeObjectURL(curUrl); curUrl = null; }
+  if (memUrl) audio.src = memUrl;                               // fra minnet (1.10.0)
+  else { curUrl = URL.createObjectURL(t.file); audio.src = curUrl; }   // rett fra fila
+  trimMem(ti);
   updateMetadata(t);
   if (!autoplay) return;
   let blocked = false;
@@ -416,6 +427,7 @@ function pause(src) {
   flushPending();
   cancelAutoResume();
   userPaused = true;
+  pauseSeq++;
   if (!audio.paused) { pauseReason = src || "app"; pauseReasonAt = Date.now(); if (src) log("Pause (" + SRC[src] + ")"); }
   audio.pause();
 }
@@ -443,7 +455,56 @@ function stop() {
   audio.removeAttribute("src");
   audio.load();
   if (curUrl) { URL.revokeObjectURL(curUrl); curUrl = null; }
+  clearMem();
   setPlayIcon(false);
+}
+
+/* ---------- Sang i minnet (1.10.0) ----------
+   Loggen viste at musikken stoppet ved sangstart (0 s) eller ca. 10 s ut i sangen med låst skjerm, ofte med
+   «Lyden venter på data»: telefonen leverte ikke resten av fila i tide. Nå leses sangen som spiller og den neste
+   inn i minnet mens appen er våken. Ingenting lagres: minnet frigjøres når sangen er ferdig eller appen lukkes. */
+const MEM_MAX = 60 * 1024 * 1024;     // større filer (lange opptak) spilles rett fra fila
+const MEM_KEEP = 3;                   // forrige, nåværende og neste
+const mem = new Map();                // sporindeks -> { url } eller { wait: Promise }
+function readTrack(ti) {
+  const t = tracks[ti];
+  if (!t) return null;
+  const m = mem.get(ti);
+  if (m) return m.url || m.wait || null;
+  if (!t.file || typeof t.file.arrayBuffer !== "function" || (t.file.size || 0) > MEM_MAX) return null;
+  const t0 = Date.now(), list = tracks;
+  const wait = Promise.race([
+    t.file.arrayBuffer(),
+    new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error("tidsavbrudd"), { name: "Tidsavbrudd" })), 8000)),
+  ]).then((buf) => {
+    if (list !== tracks) return null;                         // ny mappe i mellomtiden
+    const opts = { type: t.file.type || "" };
+    const blob = typeof File === "function" ? new File([buf], t.name, opts) : new Blob([buf], opts);
+    const url = URL.createObjectURL(blob);
+    mem.set(ti, { url });
+    const secs = Math.round((Date.now() - t0) / 1000);
+    if (secs >= 3) log("Lesing av «" + niceName(t.name) + "» tok " + secs + " s");
+    return url;
+  }).catch((e) => {
+    if (list === tracks) { mem.delete(ti); log("Klarte ikke å lese «" + niceName(t.name) + "» inn i minnet (" + ((e && e.name) || "ukjent") + "), spiller rett fra fila"); }
+    return null;
+  });
+  mem.set(ti, { wait });
+  return wait;
+}
+function trimMem(keepTi) {
+  if (mem.size <= MEM_KEEP) return;
+  for (const [ti, m] of mem) {
+    if (mem.size <= MEM_KEEP) break;
+    if (ti === keepTi || !m.url || audio.getAttribute("src") === m.url) continue;
+    URL.revokeObjectURL(m.url); mem.delete(ti);
+  }
+}
+function clearMem() { for (const m of mem.values()) if (m.url) URL.revokeObjectURL(m.url); mem.clear(); }
+function prefetchNext() {
+  if (pos < 0 || pos + 1 >= order.length) return;
+  const r = readTrack(order[pos + 1]);
+  if (r && r.then) r.then(() => trimMem(order[pos]));
 }
 
 /* ---------- Talestemme: «Pause», «Resume», «Next» ved trykk på headsettet ----------
@@ -599,7 +660,7 @@ if ("mediaSession" in navigator) {
 
 /* ---------- Lydhendelser ---------- */
 audio.addEventListener("play", () => { pauseReason = null; userPaused = false; androidPauseSeen = false; setPlayIcon(true); });
-audio.addEventListener("playing", () => { errorsInRow = 0; });
+audio.addEventListener("playing", () => { errorsInRow = 0; prefetchNext(); });
 audio.addEventListener("pause", () => {
   setPlayIcon(false);
   let reason = pauseReason; pauseReason = null;
