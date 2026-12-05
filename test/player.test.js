@@ -377,16 +377,16 @@ function nyMinne(filer) {
 }
 const fraMinnet = l => l.audio.src && l.env.blobs.get(l.audio.src) instanceof File;
 
-test('Sangen leses inn i minnet og spilles derfra, og neste sang leses inn på forhånd', async () => {
+test('Neste sang leses inn i minnet på forhånd og spilles derfra', async () => {
   const filer = ['M/a.mp3', 'M/b.mp3', 'M/c.mp3'].map(f => minneFil(f));
   const l = nyMinne(filer);
   l.env.el('play').click(); await run(l.env, 100);
   assert.equal(l.audio.fileName, 'a.mp3');
-  assert.equal(fraMinnet(l), true);
   assert.equal(l.audio.paused, false);
   assert.equal(filer[1].lest, 1, 'neste sang lest inn mens den første spiller');
   l.env.el('next').click(); await run(l.env, 100);
   assert.equal(l.audio.fileName, 'b.mp3');
+  assert.equal(fraMinnet(l), true, 'neste sang spilles fra minnet');
   assert.equal(filer[1].lest, 1, 'ikke lest på nytt');
 });
 
@@ -440,4 +440,37 @@ test('Ny mappe tømmer minnet', async () => {
   l.env.el('play').click(); await run(l.env, 100);
   pickFolder(l.env, ['N/x.mp3']);
   assert.equal(l.api.mem.size, 0);
+});
+
+/* ---------- 1.10.1: sømløst sangbytte ---------- */
+test('Neste sang startes 0,4 s før slutten, mens lyden fortsatt spiller', async () => {
+  const l = load({ storage: { shuffle: 'false' }, navigator: { onLine: true } });
+  pickFolder(l.env, ['M/a.mp3', 'M/b.mp3', 'M/c.mp3']);
+  l.env.el('play').click(); await run(l.env);
+  l.audio.duration = 200;
+  l.audio.currentTime = 199.0; l.audio.dispatch('timeupdate'); await run(l.env);
+  assert.equal(l.audio.fileName, 'a.mp3', 'ikke for tidlig');
+  l.audio.currentTime = 199.7; l.audio.dispatch('timeupdate'); l.audio.dispatch('timeupdate'); await run(l.env);
+  assert.equal(l.audio.fileName, 'b.mp3');
+  assert.equal(l.audio.paused, false);
+  assert.ok(!l.api.logg.some(e => e.msg.startsWith('Stoppet av Android')), 'byttet er ikke en Android-pause');
+  assert.equal(l.api.logg.filter(e => e.msg.startsWith('Ny sang: b')).length, 1, 'bare ett bytte');
+});
+
+test('Pauset sang nær slutten byttes ikke', async () => {
+  const l = load({ storage: { shuffle: 'false' }, navigator: { onLine: true } });
+  pickFolder(l.env, ['M/a.mp3', 'M/b.mp3']);
+  l.env.el('play').click(); await run(l.env);
+  l.env.el('play').click();
+  l.audio.duration = 200; l.audio.currentTime = 199.8; l.audio.dispatch('timeupdate'); await run(l.env);
+  assert.equal(l.audio.fileName, 'a.mp3');
+});
+
+test('Neste sang som ikke er lest inn ennå spilles rett fra fila uten å vente', async () => {
+  const f = n => Object.assign(file(n), { size: 1000, arrayBuffer: () => new Promise(() => {}) });
+  const l = load({ storage: { shuffle: 'false' }, navigator: { onLine: true }, extra: { File } });
+  pickFolder(l.env, [f('M/a.mp3'), f('M/b.mp3')]);
+  l.env.el('play').click(); await run(l.env, 10);
+  assert.equal(l.audio.fileName, 'a.mp3');
+  assert.equal(l.audio.paused, false);
 });

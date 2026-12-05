@@ -1,7 +1,7 @@
 # Runlikehell.io
 Lommespiller – enkel musikkspiller: shuffle fra en mappe på telefonen, styres med headset og låseskjerm, bruker ingen datatrafikk.
 
-**Versjon:** 1.10.0 · Side: https://kilemann.github.io/Runlikehell.io/
+**Versjon:** 1.10.1 · Side: https://kilemann.github.io/Runlikehell.io/
 
 ## Oppbygging
 - `index.html` – forside med installasjonsinstruksjoner (nedlasting som fil er alternativ)
@@ -9,6 +9,7 @@ Lommespiller – enkel musikkspiller: shuffle fra en mappe på telefonen, styres
 - `app/index.html` – selve spilleren. Lastes ned som `Lommespiller.html` og virker som enkeltfil, eller brukes som installerbar app (PWA) med `sw.js` og `manifest.webmanifest`
 
 ## Versjoner
+- **1.10.1** – Loggen 05.12 viste at Android stoppet neste sang (0–1 s inn) hver gang en sang spilte ferdig av seg selv med låst skjerm, mens Neste alltid virket. Nå byttes det til neste sang 0,4 s før slutten, mens lyden fortsatt spiller, så det ikke blir et opphold. En sang som ikke er lest inn i minnet ennå, spilles rett fra fila i stedet for å vente.
 - **1.10.0** – Loggen viste at Android stoppet lyden ved sangstart (0 s) eller rundt 10 s ut i sangen med låst skjerm, ofte fulgt av «Lyden venter på data», og at nye forsøk på samme fil stoppet igjen mens Neste virket. Trolig leverer telefonen ikke resten av fila i tide. Nå leses sangen som spiller og den neste inn i minnet mens appen er våken (maks 3 sanger, filer over 60 MB spilles rett fra fila). Ingenting lagres. Treg eller mislykket lesing logges.
 - **1.9.7** – Etter kodegjennomgang. Stemmen: er et klipp ikke klargjort, droppes stemmen og kommandoen utføres, i stedet for å bruke det ekstra lydelementet som tok over headset-kontrollene i 1.9.0. Loggen: «Appen ble lukket av telefonen mens musikken spilte» vises bare når musikken faktisk spilte, ikke etter vanlig lukking. Levetegnet lagres bare mens musikken spiller. Levetegn og vakthund deler én klokke.
 - **1.9.6** – Installasjon ble bare en snarvei: forsiden (som samlesida lenker til) har ikke manifest, så «Legg til på startskjermen» derfra gir alltid snarvei. Instruksjonene sier nå: installer fra spilleren med «Installer app», ikke snarvei. Størrelse oppdatert til ca. 80 kB.

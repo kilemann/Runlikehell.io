@@ -196,6 +196,7 @@
     <p>Stopper musikken av seg selv? Slå av batterioptimalisering for Chrome i Android-innstillingene.</p>
     <h3>Versjoner</h3>
     <div class="ai-vlog">
+        <b>v1.10.1</b><span>Neste sang startes mens den forrige fortsatt spiller, så Android ikke stopper den når skjermen er låst.</span>
         <b>v1.10.0</b><span>Sangen som spiller og den neste leses inn i minnet, så musikken ikke stopper når telefonen er treg med å lese fila med låst skjerm.</span>
         <b>v1.9.7</b><span>Etter kodegjennomgang: stemmen kan ikke lenger ta over headset-kontrollene, og loggen gir ikke falsk alarm ved vanlig oppstart.</span>
         <b>v1.9.6</b><span>Tydeligere installasjonsråd: velg «Installer app», ikke snarvei.</span>
@@ -228,7 +229,7 @@
 
 <script>
 "use strict";
-const VERSION = "1.10.0";
+const VERSION = "1.10.1";
 const ICON = document.querySelector('link[rel="icon"]').href;   // innebygd ikon, virker også i nedlastet fil
 const IS_WEB = /^https?:$/.test(location.protocol);
 const AUDIO_EXT = /\.(mp3|m4a|aac|ogg|oga|opus|flac|wav|webm|mp4|3gp)$/i;
@@ -347,12 +348,9 @@ async function loadAt(newPos, autoplay) {
   log("Ny sang: " + niceName(t.name));
   const ti = order[pos];
   let memUrl = readTrack(ti);
-  if (memUrl && typeof memUrl.then === "function") {          // ikke lest inn ennå: vent (sangen som spiller, fortsetter så lenge)
-    const seq = pauseSeq;
-    memUrl = await memUrl;
-    if (token !== loadToken) return;
-    if (pauseSeq !== seq) autoplay = false;                     // du trykket pause mens den ble lest
-  }
+  // Ikke lest inn ennå: spill rett fra fila i stedet for å vente. Venting gir et opphold uten lyd,
+  // og etter et opphold med låst skjerm stopper Android den nye sangen (1.10.1).
+  if (memUrl && typeof memUrl.then === "function") memUrl = null;
   if (!audio.paused) { pauseReason = "bytte"; pauseReasonAt = Date.now(); }
   if (curUrl) { URL.revokeObjectURL(curUrl); curUrl = null; }
   if (memUrl) audio.src = memUrl;                               // fra minnet (1.10.0)
@@ -816,6 +814,18 @@ function hangTick() {
 setInterval(() => { beatTick(); hangTick(); }, 1000);   // én felles klokke for levetegn og vakthund
 audio.addEventListener("loadedmetadata", () => { $("dur").textContent = fmt(audio.duration); updatePosition(); });
 let seeking = false;
+/* Sømløst sangbytte (1.10.1): loggen viste at Android stoppet neste sang hver gang en sang spilte ferdig av seg selv
+   med låst skjerm, mens Neste alltid virket. Når en sang er ferdig, er lyden stoppet et øyeblikk, og en sang som så
+   startes uten trykk med låst skjerm stoppes. Nå byttes det mens lyden fortsatt spiller, 0,4 s før slutten. */
+const EARLY_END = 0.4;
+let earlyToken = -1;
+audio.addEventListener("timeupdate", () => {
+  const left = audio.duration - audio.currentTime;
+  if (!audio.paused && isFinite(left) && audio.duration > 5 && left > 0 && left < EARLY_END && earlyToken !== loadToken) {
+    earlyToken = loadToken;
+    next();
+  }
+});
 audio.addEventListener("timeupdate", () => {
   $("cur").textContent = fmt(audio.currentTime);
   if (!seeking && audio.duration) $("seek").value = Math.round(audio.currentTime / audio.duration * 1000);
